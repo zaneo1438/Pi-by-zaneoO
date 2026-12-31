@@ -8,6 +8,7 @@ import {
   type ParsedUserAttachment,
 } from "../userAttachmentParser";
 import {
+  IconBookmark,
   IconCheck,
   IconCode,
   IconCopy,
@@ -114,6 +115,32 @@ function CopyTextButton({ text, label = "复制" }: { text: string; label?: stri
     >
       {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
       <span>{copied ? "已复制" : label}</span>
+    </button>
+  );
+}
+
+function ClipNoteButton({
+  text,
+  onClip,
+}: {
+  text: string;
+  onClip?: (text: string, target: "scratchpad" | "source") => void;
+}) {
+  const [clipped, setClipped] = useState(false);
+  if (!onClip || !text.trim()) return null;
+  return (
+    <button
+      type="button"
+      className={`msg-action-btn ${clipped ? "copied" : ""}`}
+      onClick={(e) => {
+        onClip(text, e.shiftKey ? "source" : "scratchpad");
+        setClipped(true);
+        window.setTimeout(() => setClipped(false), 1400);
+      }}
+      title="点击摘录到当前 Gem 笔记本手记（按住 Shift 点击可存为知识源）"
+    >
+      {clipped ? <IconCheck size={12} /> : <IconBookmark size={12} />}
+      <span>{clipped ? "已摘录" : "摘录"}</span>
     </button>
   );
 }
@@ -412,9 +439,15 @@ interface MessageItemProps {
   msg: AgentMessage;
   pairedToolResults?: readonly AgentMessage[];
   onPreviewImage?: (src: string, alt: string) => void;
+  onClipText?: (text: string, target: "scratchpad" | "source") => void;
 }
 
-function MessageItemImpl({ msg, pairedToolResults, onPreviewImage }: MessageItemProps) {
+function MessageItemImpl({
+  msg,
+  pairedToolResults,
+  onPreviewImage,
+  onClipText,
+}: MessageItemProps) {
   const timeLabel = formatTimestamp(msg.timestamp);
 
   switch (msg.role) {
@@ -488,6 +521,7 @@ function MessageItemImpl({ msg, pairedToolResults, onPreviewImage }: MessageItem
               {msg.model && <span className="msg-model">{msg.model}</span>}
               {timeLabel && <span className="msg-time">{timeLabel}</span>}
               <div className="msg-meta-actions">
+                <ClipNoteButton text={assistantText} onClip={onClipText} />
                 <CopyTextButton text={assistantText} label="复制" />
               </div>
             </div>
@@ -682,7 +716,12 @@ function pairedResultsEqual(
 }
 
 function areMessagesEqual(prev: MessageItemProps, next: MessageItemProps): boolean {
-  if (prev.onPreviewImage !== next.onPreviewImage) return false;
+  if (
+    prev.onPreviewImage !== next.onPreviewImage ||
+    prev.onClipText !== next.onClipText
+  ) {
+    return false;
+  }
   if (!singleMessageEqual(prev.msg, next.msg)) return false;
   return pairedResultsEqual(prev.pairedToolResults, next.pairedToolResults);
 }

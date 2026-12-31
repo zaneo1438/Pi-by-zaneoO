@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AgentMessage, Snapshot } from "../types";
+import type { AgentMessage, ContentBlock, Notebook, Snapshot } from "../types";
 import { MessageItem } from "./MessageItem";
+import { NOTEBOOK_COLOR_META, renderNotebookIcon } from "./NotebookDrawer";
 import {
   IconArrowDown,
   IconBook,
+  IconBookmark,
   IconCode,
   IconFileText,
   IconFolder,
+  IconGamepad,
+  IconQuote,
   IconSparkles,
   IconX,
 } from "./Icons";
 
-// 默认只渲染最近 N 条消息，避免长会话每次快照都全量 diff / Markdown 重解析。
 const INITIAL_RENDER_COUNT = 80;
 const LOAD_MORE_COUNT = 80;
 const NEAR_BOTTOM_THRESHOLD = 96;
@@ -30,9 +33,9 @@ interface StarterCard {
   id: string;
   title: string;
   desc: string;
-  icon: "doc" | "compare" | "code" | "memory";
+  icon: "doc" | "compare" | "code" | "notebook";
   prompt?: string;
-  action?: "memory";
+  action?: "notebook";
 }
 
 const STARTER_CARDS: readonly StarterCard[] = [
@@ -58,17 +61,29 @@ const STARTER_CARDS: readonly StarterCard[] = [
     prompt: "请帮我检查当前项目目录中的代码，指出最值得优先修复的问题或性能瓶颈，并给出修改方案。",
   },
   {
-    id: "memory",
-    title: "查看与整理记忆",
-    desc: "维护跨会话生效的学术背景与回答偏好",
-    icon: "memory",
-    action: "memory",
+    id: "notebook",
+    title: "打开 Gem 笔记本",
+    desc: "挂载专属角色与资料库，双栏边问边记",
+    icon: "notebook",
+    action: "notebook",
   },
 ];
 
-/**
- * 提取"最后一条消息"的轻量指纹，用于判断是否需要自动滚动到底部。
- */
+function extractPlainUserSummary(msg: AgentMessage): string {
+  if (!msg.content) return "提问";
+  const raw =
+    typeof msg.content === "string"
+      ? msg.content
+      : (msg.content as ContentBlock[])
+          .filter((b) => b.type === "text")
+          .map((b) => (b as { text: string }).text)
+          .join(" ");
+  const beforeAttachment = raw.split(/【附件(?:文档|文件)：/)[0] ?? raw;
+  const cleaned = beforeAttachment.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "发送了附件";
+  return cleaned.length > 36 ? `${cleaned.slice(0, 36)}…` : cleaned;
+}
+
 function tailSignatureOf(messages: AgentMessage[]): string {
   const len = messages.length;
   if (len === 0) return "0";
@@ -105,12 +120,24 @@ function hasActiveAssistantContent(messages: AgentMessage[]): boolean {
 
 export function ChatView({
   snapshot,
+  notebooks,
+  activeNotebookId,
+  onSelectNotebook,
   onPickPrompt,
-  onOpenMemory,
+  onQuoteSelection,
+  onClipText,
+  onOpenNotebookDrawer,
+  onOpenGame,
 }: {
   snapshot: Snapshot | null;
+  notebooks: Notebook[];
+  activeNotebookId: string | null;
+  onSelectNotebook: (id: string | null) => void;
   onPickPrompt?: (prompt: string) => void;
-  onOpenMemory?: () => void;
+  onQuoteSelection?: (quote: string) => void;
+  onClipText?: (text: string, target: "scratchpad" | "source") => void;
+  onOpenNotebookDrawer?: () => void;
+  onOpenGame?: () => void;
 }) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -120,22 +147,30 @@ export function ChatView({
   const [visibleCount, setVisibleCount] = useState(INITIAL_RENDER_COUNT);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
+  const [selectionBar, setSelectionBar] = useState<{
+    text: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const messages = snapshot?.messages ?? EMPTY_MESSAGES;
   const sessionId = snapshot?.sessionId;
   const streaming = snapshot?.isStreaming ?? false;
   const runningTools = snapshot?.runningTools ?? [];
   const showPendingAssistant = streaming && !hasActiveAssistantContent(messages);
+  const activeNotebook = useMemo(
+    () => notebooks.find((n) => n.id === activeNotebookId) ?? null,
+    [notebooks, activeNotebookId],
+  );
 
-  // 切换会话时重置渲染窗口与自动滚动状态。
   useEffect(() => {
     setVisibleCount(INITIAL_RENDER_COUNT);
     lastCount.current = 0;
     isNearBottomRef.current = true;
     setShowScrollBottom(false);
+    setSelectionBar(null);
   }, [sessionId]);
 
-  // 灯箱支持 ESC 关闭。
   useEffect(() => {
     if (!previewImage) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -145,6 +180,55 @@ export function ChatView({
     return () => window.removeEventListener("keydown", handleKey);
   }, [previewImage]);
 
+  // 划词悬浮工具胶囊：在聊天区内选中文字后浮现「引用追问」与「收入手记」
+  useEffect(() => {
+    const updateSelection = () => {
+      const sel = window.getSelection();
+      const container = containerRef.current;
+      if (!sel || sel.isCollapsed || !container) {
+        setSelectionBar(null);
+        return;
+      }
+      const text = sel.toString().trim();
+      if (text.length < 2) {
+        setSelectionBar(null);
+        return;
+      }
+      const anchor = sel.anchorNode;
+      if (!anchor || !container.contains(anchor)) {
+        setSelectionBar(null);
+        return;
+      }
+      try {
+        const range = sel.getRangeAt(0);
+        const rect = range.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) {
+          setSelectionBar(null);
+          return;
+        }
+        const hostRect = container.getBoundingClientRect();
+        const x = Math.min(
+          Math.max(88, rect.left + rect.width / 2 - hostRect.left),
+          hostRect.width - 88,
+        );
+        const y = Math.max(8, rect.top - hostRect.top - 40);
+        setSelectionBar({ text, x, y });
+      } catch {
+        setSelectionBar(null);
+      }
+    };
+
+    const handleMouseUp = () => window.setTimeout(updateSelection, 10);
+    const handleScrollHide = () => setSelectionBar(null);
+    document.addEventListener("mouseup", handleMouseUp);
+    const el = containerRef.current;
+    el?.addEventListener("scroll", handleScrollHide, { passive: true });
+    return () => {
+      document.removeEventListener("mouseup", handleMouseUp);
+      el?.removeEventListener("scroll", handleScrollHide);
+    };
+  }, [messages.length]);
+
   const tailSignature = useMemo(() => tailSignatureOf(messages), [messages]);
   const startIndex = Math.max(0, messages.length - visibleCount);
   const visibleMessages = useMemo(
@@ -153,13 +237,20 @@ export function ChatView({
   );
   const hasEarlier = startIndex > 0;
 
-  // 将可视窗口内的 toolCall 与对应 toolResult 聚合，避免聊天流被拆得过于零碎。
-  const { pairedResultsByIndex, consumedToolResultIndices } = useMemo(() => {
+  const { pairedResultsByIndex, consumedToolResultIndices, userTurnAnchors } = useMemo(() => {
     const resultByCallId = new Map<string, { msg: AgentMessage; index: number }>();
+    const anchors: Array<{ visibleIdx: number; absoluteIdx: number; label: string }> = [];
+
     for (let i = 0; i < visibleMessages.length; i += 1) {
       const m = visibleMessages[i];
       if (m.role === "toolResult" && m.toolCallId) {
         resultByCallId.set(m.toolCallId, { msg: m, index: i });
+      } else if (m.role === "user") {
+        anchors.push({
+          visibleIdx: i,
+          absoluteIdx: startIndex + i,
+          label: extractPlainUserSummary(m),
+        });
       }
     }
 
@@ -183,8 +274,12 @@ export function ChatView({
       if (list) paired.set(i, list);
     }
 
-    return { pairedResultsByIndex: paired, consumedToolResultIndices: consumed };
-  }, [visibleMessages]);
+    return {
+      pairedResultsByIndex: paired,
+      consumedToolResultIndices: consumed,
+      userTurnAnchors: anchors,
+    };
+  }, [visibleMessages, startIndex]);
 
   const handleScroll = useCallback(() => {
     const el = containerRef.current;
@@ -201,6 +296,13 @@ export function ChatView({
     endRef.current?.scrollIntoView({ behavior, block: "end" });
   }, []);
 
+  const scrollToTurn = useCallback((absoluteIdx: number) => {
+    const el = containerRef.current?.querySelector(`[data-msg-idx="${absoluteIdx}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
+
   const handleLoadEarlier = useCallback(() => {
     const el = containerRef.current;
     if (el) {
@@ -213,7 +315,6 @@ export function ChatView({
     setPreviewImage({ src, alt });
   }, []);
 
-  // 加载更早消息后保持视口位置不跳动。
   useLayoutEffect(() => {
     const prev = pendingScrollRestore.current;
     const el = containerRef.current;
@@ -222,7 +323,6 @@ export function ChatView({
     el.scrollTop = prev.top + (el.scrollHeight - prev.height);
   }, [visibleCount]);
 
-  // 仅当用户本来就在底部附近（或刚发送新用户消息）时自动跟随，不抢滚动条。
   useEffect(() => {
     if (messages.length === 0) {
       lastCount.current = 0;
@@ -271,6 +371,36 @@ export function ChatView({
             <span>{snapshot.cwd}</span>
           </div>
 
+          {notebooks.length > 0 && (
+            <div className="welcome-gems">
+              <span className="welcome-gems-label">选择 Gem 笔记本模式：</span>
+              <div className="welcome-gem-chips">
+                {notebooks.map((nb) => {
+                  const active = activeNotebookId === nb.id;
+                  const dot = NOTEBOOK_COLOR_META[nb.color]?.dot ?? "#d97757";
+                  return (
+                    <button
+                      key={nb.id}
+                      type="button"
+                      className={`welcome-gem-chip ${active ? "active" : ""}`}
+                      onClick={() => onSelectNotebook(active ? null : nb.id)}
+                      title={nb.description || nb.name}
+                    >
+                      <span className="welcome-gem-dot" style={{ background: dot }} />
+                      {renderNotebookIcon(nb.icon, 13)}
+                      <span>{nb.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {activeNotebook && (
+                <div className="welcome-gem-active-tip">
+                  已挂载「{activeNotebook.name}」：{activeNotebook.description || "专属设定与知识库已就绪"}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="welcome-grid">
             {STARTER_CARDS.map((card) => (
               <button
@@ -278,8 +408,8 @@ export function ChatView({
                 type="button"
                 className="welcome-card"
                 onClick={() => {
-                  if (card.action === "memory") {
-                    onOpenMemory?.();
+                  if (card.action === "notebook") {
+                    onOpenNotebookDrawer?.();
                   } else if (card.prompt) {
                     onPickPrompt?.(card.prompt);
                   }
@@ -289,7 +419,7 @@ export function ChatView({
                   {card.icon === "doc" && <IconFileText size={16} />}
                   {card.icon === "compare" && <IconSparkles size={16} />}
                   {card.icon === "code" && <IconCode size={16} />}
-                  {card.icon === "memory" && <IconBook size={16} />}
+                  {card.icon === "notebook" && <IconBook size={16} />}
                 </span>
                 <span className="welcome-card-text">
                   <span className="welcome-card-title">{card.title}</span>
@@ -317,12 +447,14 @@ export function ChatView({
           if (consumedToolResultIndices.has(i)) return null;
           const absoluteIndex = startIndex + i;
           return (
-            <MessageItem
-              key={`${msg.role}-${absoluteIndex}-${msg.timestamp ?? ""}`}
-              msg={msg}
-              pairedToolResults={pairedResultsByIndex.get(i)}
-              onPreviewImage={handlePreviewImage}
-            />
+            <div key={`${msg.role}-${absoluteIndex}-${msg.timestamp ?? ""}`} data-msg-idx={absoluteIndex}>
+              <MessageItem
+                msg={msg}
+                pairedToolResults={pairedResultsByIndex.get(i)}
+                onPreviewImage={handlePreviewImage}
+                onClipText={onClipText}
+              />
+            </div>
           );
         })}
 
@@ -347,6 +479,17 @@ export function ChatView({
                     ? `正在执行 ${runningTools.join("、")}…`
                     : "正在连接模型并组织思路…"}
                 </span>
+                {onOpenGame && (
+                  <button
+                    type="button"
+                    className="pending-game-pill"
+                    onClick={onOpenGame}
+                    title="边等回复边玩一局 π 跳跳乐"
+                  >
+                    <IconGamepad size={13} />
+                    <span>跳跳乐</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -354,6 +497,60 @@ export function ChatView({
 
         <div ref={endRef} className="chat-end-spacer" />
       </div>
+
+      {/* 划词快捷浮条 */}
+      {selectionBar && (
+        <div
+          className="selection-floating-bar"
+          style={{ left: `${selectionBar.x}px`, top: `${selectionBar.y}px` }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            className="selection-action-btn"
+            onClick={() => {
+              onQuoteSelection?.(selectionBar.text);
+              window.getSelection()?.removeAllRanges();
+              setSelectionBar(null);
+            }}
+          >
+            <IconQuote size={12} />
+            <span>引用追问</span>
+          </button>
+          <span className="selection-divider" />
+          <button
+            type="button"
+            className="selection-action-btn"
+            onClick={() => {
+              onClipText?.(selectionBar.text, "scratchpad");
+              window.getSelection()?.removeAllRanges();
+              setSelectionBar(null);
+            }}
+          >
+            <IconBookmark size={12} />
+            <span>收入手记</span>
+          </button>
+        </div>
+      )}
+
+      {/* 长对话右侧微型问题目录刻度条 */}
+      {userTurnAnchors.length >= 3 && (
+        <nav className="turn-minimap" aria-label="对话轮次快速定位">
+          {userTurnAnchors.map((turn, idx) => (
+            <button
+              key={turn.absoluteIdx}
+              type="button"
+              className="turn-tick-btn"
+              onClick={() => scrollToTurn(turn.absoluteIdx)}
+            >
+              <span className="turn-tick-tooltip">
+                #{idx + 1} {turn.label}
+              </span>
+              <span className="turn-tick-line" />
+            </button>
+          ))}
+        </nav>
+      )}
 
       {showScrollBottom && (
         <button

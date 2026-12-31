@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { WebSocket } from "ws";
 import { MemoryStore } from "./memory-store.js";
+import { NotebookStore, type SaveNotebookInput } from "./notebook-store.js";
 import { PrivacyStore } from "./privacy-store.js";
 
 type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -85,6 +86,7 @@ type ClientMessage =
       password?: string;
       model?: { provider: string; id: string };
       thinkingLevel?: string;
+      notebookId?: string | null;
     }
   | { type: "openSession"; path: string; password?: string }
   | { type: "deleteSession"; path: string }
@@ -99,6 +101,17 @@ type ClientMessage =
   | { type: "listMemory" }
   | { type: "saveMemory"; name: string; content: string }
   | { type: "deleteMemory"; name: string }
+  | { type: "listNotebooks" }
+  | { type: "selectNotebook"; notebookId: string | null }
+  | { type: "saveNotebook"; notebook: SaveNotebookInput }
+  | { type: "deleteNotebook"; id: string }
+  | {
+      type: "clipToNotebook";
+      notebookId?: string;
+      target: "scratchpad" | "source";
+      title?: string;
+      content: string;
+    }
   | { type: "getState" };
 
 interface OutMessage {
@@ -115,6 +128,7 @@ export interface SessionSummary {
   modified: number;
   created: number;
   isPrivate: boolean;
+  notebookId?: string | null;
 }
 
 /**
@@ -133,6 +147,8 @@ export class PiController {
   private settingsManager?: SettingsManager;
   private resourceLoader?: DefaultResourceLoader;
   private lastLoaderPrivate: boolean | null = null;
+  private lastLoaderNotebookSig: string | null = null;
+  private activeNotebookId: string | null = null;
   private clients = new Set<WebSocket>();
   private cwd: string;
   private runningTools = new Set<string>();
@@ -147,11 +163,15 @@ export class PiController {
   private currentPrivate = false;
   readonly memory: MemoryStore;
   readonly privacy: PrivacyStore;
+  readonly notebooks: NotebookStore;
 
-  constructor(cwd: string, memoryDir: string, privacyFile: string) {
+  constructor(cwd: string, memoryDir: string, privacyFile: string, notebooksDir?: string) {
     this.cwd = cwd;
     this.memory = new MemoryStore(memoryDir);
     this.privacy = new PrivacyStore(privacyFile);
+    this.notebooks = new NotebookStore(
+      notebooksDir ?? resolve(getAgentDir(), "notebooks"),
+    );
   }
 
   get ready(): boolean {
@@ -171,6 +191,7 @@ export class PiController {
       recentPath = undefined;
     }
     const isPrivate = recentPath ? this.privacy.isPrivate(recentPath) : false;
+    this.activeNotebookId = this.notebooks.getSessionNotebook(recentPath);
     await this.createSession(
       recentPath ? SessionManager.open(recentPath) : SessionManager.create(this.cwd),
       isPrivate,
@@ -204,13 +225,15 @@ export class PiController {
       this.settingsManager ?? SettingsManager.create(this.cwd, agentDir);
     this.settingsManager = settingsManager;
 
-    // Reuse DefaultResourceLoader across sessions; only reload when first created,
-    // privacy mode changed, or long-term memory was edited.
+    // Reuse DefaultResourceLoader across sessions; reload when first created,
+    // privacy mode changed, active Gem Notebook changed, or memory was edited.
     let resourceLoader = this.resourceLoader;
+    const notebookSig = this.notebooks.promptSignature(this.activeNotebookId);
     const needsReload =
       !resourceLoader ||
       options?.forceReloadResources === true ||
-      this.lastLoaderPrivate !== isPrivate;
+      this.lastLoaderPrivate !== isPrivate ||
+      this.lastLoaderNotebookSig !== notebookSig;
     if (!resourceLoader) {
       resourceLoader = new DefaultResourceLoader({
         cwd: this.cwd,
@@ -218,8 +241,14 @@ export class PiController {
         settingsManager,
         appendSystemPromptOverride: (base) => {
           if (this.currentPrivate) return base;
+          const extras: string[] = [];
           const memory = this.memory.combinedPromptSync();
-          return memory ? [...base, memory] : base;
+          if (memory) extras.push(memory);
+          const notebookPrompt = this.notebooks.buildPromptFragmentSync(
+            this.activeNotebookId,
+          );
+          if (notebookPrompt) extras.push(notebookPrompt);
+          return extras.length > 0 ? [...base, ...extras] : base;
         },
       });
       this.resourceLoader = resourceLoader;
@@ -227,6 +256,7 @@ export class PiController {
     if (needsReload) {
       await resourceLoader.reload();
       this.lastLoaderPrivate = isPrivate;
+      this.lastLoaderNotebookSig = notebookSig;
     }
 
     // Reuse ModelRuntime + ModelRegistry across sessions to avoid re-scanning
@@ -330,6 +360,7 @@ export class PiController {
     this.clients.add(ws);
     this.sendSnapshot(ws);
     this.sendMemory(ws);
+    this.sendNotebooks(ws);
     void this.sendSessions(ws);
   }
 
@@ -412,10 +443,22 @@ export class PiController {
             if (!password) throw new Error("请为隐私对话设置密码。");
             if (password.length < 4) throw new Error("密码至少 4 位。");
           }
+          if (msg.notebookId !== undefined) {
+            this.activeNotebookId =
+              msg.notebookId && this.notebooks.get(msg.notebookId) ? msg.notebookId : null;
+          }
           await this.createSession(SessionManager.create(this.cwd), isPrivate, {
             model: msg.model,
             thinkingLevel: msg.thinkingLevel,
           });
+          if (this.session?.sessionFile) {
+            this.notebooks.setSessionNotebook(
+              this.session.sessionFile,
+              this.activeNotebookId,
+            );
+            void this.broadcastSessions();
+          }
+          this.broadcastNotebooks();
           if (isPrivate) {
             const file = this.session?.sessionFile;
             if (!file) throw new Error("无法创建隐私会话（会话未持久化）。");
@@ -433,7 +476,9 @@ export class PiController {
               throw new Error("密码错误，无法打开该隐私对话。");
             }
           }
+          this.activeNotebookId = this.notebooks.getSessionNotebook(msg.path);
           await this.createSession(SessionManager.open(msg.path), isPrivate);
+          this.broadcastNotebooks();
           break;
         }
         case "deleteSession": {
@@ -459,15 +504,19 @@ export class PiController {
               )
               .sort((a, b) => b.modified.getTime() - a.modified.getTime());
             if (remaining.length > 0) {
+              this.activeNotebookId = this.notebooks.getSessionNotebook(remaining[0].path);
               await this.createSession(SessionManager.open(remaining[0].path), false);
             } else {
+              this.activeNotebookId = null;
               await this.createSession(SessionManager.create(this.cwd), false);
             }
           }
 
           this.privacy.removePrivate(target.path);
+          this.notebooks.removeSessionLink(target.path);
           await unlink(target.path);
           this.notice("session", "会话已删除。", "info");
+          this.broadcastNotebooks();
           void this.broadcastSessions();
           break;
         }
@@ -570,9 +619,95 @@ export class PiController {
           this.scheduleMemoryReload();
           break;
         }
+        case "listNotebooks": {
+          this.sendNotebooks(ws);
+          break;
+        }
+        case "selectNotebook": {
+          const targetId =
+            msg.notebookId && this.notebooks.get(msg.notebookId) ? msg.notebookId : null;
+          this.activeNotebookId = targetId;
+          if (session.sessionFile) {
+            this.notebooks.setSessionNotebook(session.sessionFile, targetId);
+            void this.broadcastSessions();
+          }
+          this.broadcastNotebooks();
+          this.pendingMemoryReload = true;
+          this.scheduleMemoryReload();
+          break;
+        }
+        case "saveNotebook": {
+          const saved = this.notebooks.save(msg.notebook);
+          this.broadcastNotebooks();
+          if (this.activeNotebookId === saved.id) {
+            this.pendingMemoryReload = true;
+            this.scheduleMemoryReload();
+          }
+          break;
+        }
+        case "deleteNotebook": {
+          const wasActive = this.activeNotebookId === msg.id;
+          this.notebooks.remove(msg.id);
+          if (wasActive) {
+            this.activeNotebookId = null;
+            this.pendingMemoryReload = true;
+            this.scheduleMemoryReload();
+          }
+          this.notice("notebook", "笔记本已删除。", "info");
+          this.broadcastNotebooks();
+          void this.broadcastSessions();
+          break;
+        }
+        case "clipToNotebook": {
+          let targetId = msg.notebookId ?? this.activeNotebookId;
+          if (!targetId) {
+            const first = this.notebooks.list()[0];
+            if (first) {
+              targetId = first.id;
+              this.activeNotebookId = first.id;
+              if (session.sessionFile) {
+                this.notebooks.setSessionNotebook(session.sessionFile, first.id);
+                void this.broadcastSessions();
+              }
+            } else {
+              const created = this.notebooks.save({
+                name: "随手摘录本",
+                icon: "book",
+                color: "terracotta",
+                description: "从对话中一键收藏的重点笔记",
+              });
+              targetId = created.id;
+              this.activeNotebookId = created.id;
+              if (session.sessionFile) {
+                this.notebooks.setSessionNotebook(session.sessionFile, created.id);
+                void this.broadcastSessions();
+              }
+            }
+          }
+          const updated = this.notebooks.clip({
+            notebookId: targetId,
+            target: msg.target,
+            title: msg.title,
+            content: msg.content,
+          });
+          this.notice(
+            "notebook",
+            msg.target === "source"
+              ? `已作为知识源存入「${updated.name}」`
+              : `已摘录到「${updated.name}」手记`,
+            "info",
+          );
+          this.broadcastNotebooks();
+          if (this.activeNotebookId === updated.id) {
+            this.pendingMemoryReload = true;
+            this.scheduleMemoryReload();
+          }
+          break;
+        }
         case "getState": {
           this.sendSnapshot(ws);
           this.sendMemory(ws);
+          this.sendNotebooks(ws);
           void this.sendSessions(ws);
           break;
         }
@@ -903,6 +1038,7 @@ export class PiController {
       sessionName: s.sessionName,
       cwd: this.cwd,
       isPrivate: this.currentPrivate,
+      activeNotebookId: this.activeNotebookId,
       model: model
         ? modelInfo(model)
         : null,
@@ -965,12 +1101,34 @@ export class PiController {
     this.broadcast({ type: "memory", entries: this.memory.list() });
   }
 
+  private sendNotebooks(ws: WebSocket): void {
+    this.send(ws, {
+      type: "notebooks",
+      notebooks: this.notebooks.list(),
+      activeNotebookId: this.activeNotebookId,
+    });
+  }
+
+  private broadcastNotebooks(): void {
+    this.broadcast({
+      type: "notebooks",
+      notebooks: this.notebooks.list(),
+      activeNotebookId: this.activeNotebookId,
+    });
+  }
+
   private async sendSessions(ws: WebSocket): Promise<void> {
     try {
       const sessions = await SessionManager.list(this.cwd);
       this.send(ws, {
         type: "sessions",
-        sessions: sessions.map((s) => toSessionSummary(s, this.privacy.isPrivate(s.path))),
+        sessions: sessions.map((s) =>
+          toSessionSummary(
+            s,
+            this.privacy.isPrivate(s.path),
+            this.notebooks.getSessionNotebook(s.path),
+          ),
+        ),
       });
     } catch (err) {
       this.send(ws, {
@@ -985,7 +1143,13 @@ export class PiController {
       const sessions = await SessionManager.list(this.cwd);
       this.broadcast({
         type: "sessions",
-        sessions: sessions.map((s) => toSessionSummary(s, this.privacy.isPrivate(s.path))),
+        sessions: sessions.map((s) =>
+          toSessionSummary(
+            s,
+            this.privacy.isPrivate(s.path),
+            this.notebooks.getSessionNotebook(s.path),
+          ),
+        ),
       });
     } catch {
       /* ignore */
@@ -1004,6 +1168,7 @@ function toSessionSummary(
     modified: Date;
   },
   isPrivate: boolean,
+  notebookId: string | null,
 ): SessionSummary {
   return {
     path: info.path,
@@ -1014,6 +1179,7 @@ function toSessionSummary(
     created: info.created.getTime(),
     modified: info.modified.getTime(),
     isPrivate,
+    notebookId,
   };
 }
 

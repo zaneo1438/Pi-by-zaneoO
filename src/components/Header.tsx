@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import type { Snapshot } from "../types";
+import type { Notebook, Snapshot } from "../types";
 import { formatUsdCostInCny, usdCostTitle } from "../formatCost";
 import { CHAT_FONT_SIZES } from "../chatFontSize";
 import type { ThemeMode } from "../theme";
+import { NOTEBOOK_COLOR_META, renderNotebookIcon } from "./NotebookDrawer";
 import {
   IconBell,
   IconBellOff,
   IconBook,
+  IconCommand,
+  IconDownload,
   IconEdit,
+  IconGamepad,
   IconMenu,
   IconMinimize,
   IconMoon,
@@ -44,9 +48,7 @@ function ContextMeter({ snapshot }: { snapshot: Snapshot }) {
         />
       </div>
       <span className="context-label">
-        {usage.tokens != null
-          ? `${pct}%`
-          : formatTokens(usage.contextWindow)}
+        {usage.tokens != null ? `${pct}%` : formatTokens(usage.contextWindow)}
       </span>
     </div>
   );
@@ -54,6 +56,13 @@ function ContextMeter({ snapshot }: { snapshot: Snapshot }) {
 
 export function Header({
   snapshot,
+  activeNotebook,
+  notebookOpen,
+  gameOpen,
+  onToggleNotebook,
+  onOpenGame,
+  onOpenPalette,
+  onExportMarkdown,
   onRename,
   onCompact,
   onMemory,
@@ -68,6 +77,13 @@ export function Header({
   onToggleTheme,
 }: {
   snapshot: Snapshot | null;
+  activeNotebook: Notebook | null;
+  notebookOpen: boolean;
+  gameOpen: boolean;
+  onToggleNotebook: () => void;
+  onOpenGame: () => void;
+  onOpenPalette: () => void;
+  onExportMarkdown: () => void;
   onRename: (name: string) => void;
   onCompact: () => void;
   onMemory: () => void;
@@ -189,12 +205,44 @@ export function Header({
 
         <button
           type="button"
+          className={`btn btn-ghost header-btn ${gameOpen ? "active" : ""} ${streaming && !gameOpen ? "game-hint-glow" : ""}`}
+          onClick={onOpenGame}
+          title="打开 π 跳跳乐小游戏（等待回复时摸鱼跳一跳）"
+        >
+          <IconGamepad size={15} />
+          <span className="hide-narrow">跳跳乐</span>
+        </button>
+
+        <button
+          type="button"
+          className={`btn btn-ghost header-btn ${notebookOpen || activeNotebook ? "active" : ""}`}
+          onClick={onToggleNotebook}
+          title="打开 / 收起 Gem 笔记本分屏工作台 (Ctrl+J)"
+        >
+          {activeNotebook ? (
+            <>
+              <span
+                className="header-gem-dot"
+                style={{
+                  background: NOTEBOOK_COLOR_META[activeNotebook.color]?.dot ?? "#d97757",
+                }}
+              />
+              {renderNotebookIcon(activeNotebook.icon, 14)}
+            </>
+          ) : (
+            <IconBook size={14} />
+          )}
+          <span>笔记本</span>
+        </button>
+
+        <button
+          type="button"
           className="btn btn-ghost header-btn"
           onClick={onMemory}
-          title="查看与编辑长期记忆"
+          title="查看与编辑全局长期记忆"
         >
           <IconBook size={14} />
-          <span>记忆</span>
+          <span className="hide-narrow">记忆</span>
         </button>
 
         <div className="header-more-wrap" ref={menuRef}>
@@ -207,7 +255,7 @@ export function Header({
             title="界面偏好与更多操作"
           >
             <IconSliders size={14} />
-            <span>偏好</span>
+            <span className="hide-narrow">偏好</span>
           </button>
 
           {menuOpen && (
@@ -283,6 +331,31 @@ export function Header({
               </div>
 
               <div className="popover-divider" />
+
+              <button
+                type="button"
+                className="btn btn-ghost popover-full-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenPalette();
+                }}
+              >
+                <IconCommand size={13} />
+                <span>全局快捷指令 (Ctrl+K)</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost popover-full-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onExportMarkdown();
+                }}
+                disabled={!snapshot || snapshot.messages.length === 0}
+              >
+                <IconDownload size={13} />
+                <span>导出当前对话 (.md)</span>
+              </button>
 
               <button
                 type="button"

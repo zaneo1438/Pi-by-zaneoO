@@ -1,6 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentMessage, ConnectionState, SessionSummary, Snapshot } from "../types";
+import type {
+  AgentMessage,
+  ConnectionState,
+  Notebook,
+  SessionSummary,
+  Snapshot,
+} from "../types";
 import { orderModelsForDisplay } from "../modelCatalog";
+import { NOTEBOOK_COLOR_META } from "./NotebookDrawer";
 import { QuotaWidget } from "./QuotaWidget";
 import {
   IconChevronRight,
@@ -65,9 +72,11 @@ function byModifiedDesc(a: SessionSummary, b: SessionSummary): number {
 interface SidebarProps {
   snapshot: Snapshot | null;
   sessions: SessionSummary[];
+  notebooks: Notebook[];
   connection: ConnectionState;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onOpenPalette: () => void;
   onNewSession: () => void;
   onOpenSession: (path: string) => void;
   onDeleteSession: (path: string) => void;
@@ -81,9 +90,11 @@ interface SidebarProps {
 function SidebarImpl({
   snapshot,
   sessions,
+  notebooks,
   connection,
   mobileOpen,
   onCloseMobile,
+  onOpenPalette,
   onNewSession,
   onOpenSession,
   onDeleteSession,
@@ -195,9 +206,15 @@ function SidebarImpl({
     [onOpenSession, onCloseMobile],
   );
 
+  const notebookMap = useMemo(
+    () => new Map(notebooks.map((nb) => [nb.id, nb])),
+    [notebooks],
+  );
+
   const renderSessionItem = (s: SessionSummary) => {
     const pinned = pinnedSet.has(s.id);
     const confirmingDelete = confirmDeleteId === s.id;
+    const boundNb = s.notebookId ? notebookMap.get(s.notebookId) : undefined;
     return (
       <div
         key={s.id}
@@ -219,7 +236,21 @@ function SidebarImpl({
             {s.name || s.firstMessage || s.id.slice(0, 8)}
           </div>
           <div className="session-item-meta">
-            {s.messageCount} 条 · {timeAgo(s.modified)}
+            {boundNb && (
+              <span className="session-nb-tag" title={`Gem：${boundNb.name}`}>
+                <span
+                  className="session-nb-dot"
+                  style={{
+                    background: NOTEBOOK_COLOR_META[boundNb.color]?.dot ?? "#d97757",
+                  }}
+                />
+                <span>{boundNb.name}</span>
+                <span>·</span>
+              </span>
+            )}
+            <span>
+              {s.messageCount} 条 · {timeAgo(s.modified)}
+            </span>
           </div>
         </div>
         <div className="session-item-actions">
@@ -338,7 +369,7 @@ function SidebarImpl({
                 placeholder="搜索历史对话…"
                 aria-label="搜索历史对话"
               />
-              {searchQuery && (
+              {searchQuery ? (
                 <button
                   type="button"
                   className="session-search-clear"
@@ -347,6 +378,15 @@ function SidebarImpl({
                   aria-label="清空搜索"
                 >
                   <IconX size={12} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="session-search-kbd"
+                  onClick={onOpenPalette}
+                  title="打开全局快捷指令面板 (Ctrl+K)"
+                >
+                  Ctrl K
                 </button>
               )}
             </div>
@@ -545,7 +585,9 @@ function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): boolean {
     prev.connection !== next.connection ||
     prev.mobileOpen !== next.mobileOpen ||
     prev.sessions !== next.sessions ||
+    prev.notebooks !== next.notebooks ||
     prev.onCloseMobile !== next.onCloseMobile ||
+    prev.onOpenPalette !== next.onOpenPalette ||
     prev.onNewSession !== next.onNewSession ||
     prev.onOpenSession !== next.onOpenSession ||
     prev.onDeleteSession !== next.onDeleteSession ||

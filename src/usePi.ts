@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ConnectionState,
   MemoryEntry,
+  Notebook,
   Notice,
   SessionSummary,
   Snapshot,
@@ -24,6 +25,8 @@ export function usePi() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [memory, setMemory] = useState<MemoryEntry[]>([]);
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [activeNotebookId, setActiveNotebookId] = useState<string | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const wsRef = useRef<WebSocket | null>(null);
@@ -54,9 +57,14 @@ export function usePi() {
           return;
         }
         switch (msg.type) {
-          case "snapshot":
-            setSnapshot(msg as unknown as Snapshot);
+          case "snapshot": {
+            const snap = msg as unknown as Snapshot;
+            setSnapshot(snap);
+            if (snap.activeNotebookId !== undefined) {
+              setActiveNotebookId(snap.activeNotebookId ?? null);
+            }
             break;
+          }
           case "stream_patch": {
             const patch = msg as unknown as StreamPatch;
             let needsResync = false;
@@ -95,6 +103,12 @@ export function usePi() {
             break;
           case "memory":
             setMemory((msg.entries as MemoryEntry[]) ?? []);
+            break;
+          case "notebooks":
+            setNotebooks((msg.notebooks as Notebook[]) ?? []);
+            if (msg.activeNotebookId !== undefined) {
+              setActiveNotebookId((msg.activeNotebookId as string | null) ?? null);
+            }
             break;
           case "notice": {
             const level: Notice["level"] =
@@ -172,5 +186,16 @@ export function usePi() {
     );
   }, []);
 
-  return { snapshot, sessions, memory, notices, connection, send, dismissNotice, pushNotice };
+  return {
+    snapshot,
+    sessions,
+    memory,
+    notebooks,
+    activeNotebookId,
+    notices,
+    connection,
+    send,
+    dismissNotice,
+    pushNotice,
+  };
 }

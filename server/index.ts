@@ -54,6 +54,10 @@ const HOST = process.env.HOST ?? "127.0.0.1";
 const CWD = resolve(process.env.PI_CWD ?? process.cwd());
 // Long-term memory files live here (view/edit/delete from the UI).
 const MEMORY_DIR = resolve(process.env.PI_MEMORY_DIR ?? join(getAgentDir(), "memory"));
+// Gem Notebooks (custom instructions, pinned sources, and study scratchpads).
+const NOTEBOOKS_DIR = resolve(
+  process.env.PI_NOTEBOOKS_DIR ?? join(getAgentDir(), "notebooks"),
+);
 // Password-protected private-session registry.
 const PRIVACY_FILE = resolve(
   process.env.PI_PRIVACY_FILE ?? join(getAgentDir(), "privacy.json"),
@@ -78,7 +82,7 @@ const MIME: Record<string, string> = {
   ".map": "application/json",
 };
 
-const controller = new PiController(CWD, MEMORY_DIR, PRIVACY_FILE);
+const controller = new PiController(CWD, MEMORY_DIR, PRIVACY_FILE, NOTEBOOKS_DIR);
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");

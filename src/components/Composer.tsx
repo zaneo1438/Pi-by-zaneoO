@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { ClipboardEvent as ReactClipboardEvent } from "react";
-import type { ConnectionState, PromptImage, Snapshot } from "../types";
+import type { ConnectionState, Notebook, PromptImage, Snapshot } from "../types";
 import {
   isLegacyOfficeExtension,
   isSupportedDocumentExtension,
@@ -18,13 +18,66 @@ import {
 } from "../documentParsing";
 import { parseFileOffMainThread } from "../documentParsingClient";
 import { orderModelsForDisplay } from "../modelCatalog";
+import { NOTEBOOK_COLOR_META, renderNotebookIcon } from "./NotebookDrawer";
 import {
   IconArrowUp,
+  IconBook,
   IconMonitor,
   IconPaperclip,
   IconStop,
   IconX,
 } from "./Icons";
+
+interface SlashTemplate {
+  cmd: string;
+  label: string;
+  desc: string;
+  template: string;
+}
+
+const SLASH_TEMPLATES: readonly SlashTemplate[] = [
+  {
+    cmd: "/精读",
+    label: "文献四维精读",
+    desc: "提炼核心假说、实验设计、机制证据与局限性",
+    template:
+      "请对以下文献内容做四维精读（结论先行，分要点列出）：\n1. 核心科学问题与假说\n2. 关键实验设计与对照逻辑\n3. 核心机制证据链\n4. 方法局限性与可拓展方向\n\n",
+  },
+  {
+    cmd: "/对比",
+    label: "双概念机制对比",
+    desc: "聚焦两者的结构、机制边界与核心差异",
+    template:
+      "请聚焦对比以下两者的核心机制差异（只对比关键判别维度，不做无关背景铺垫）：\n对比对象：",
+  },
+  {
+    cmd: "/辨析",
+    label: "机制边界与考点辨析",
+    desc: "分析为什么 A 通常导致/不导致 Y 及例外边界",
+    template:
+      "请直击机制边界解释以下问题（先给明确结论，再讲自身机制限制与极少例外条件）：\n",
+  },
+  {
+    cmd: "/总结",
+    label: "结论先行高密度提炼",
+    desc: "删去废话铺垫，提炼成紧凑要点",
+    template: "请结论先行，用最简明的高密度要点总结以下核心内容：\n\n",
+  },
+  {
+    cmd: "/排查",
+    label: "代码根因排查与修复",
+    desc: "定位 Bug 或性能瓶颈并给出可替换代码",
+    template:
+      "请帮我定位以下问题/代码的真正根因，并给出可直接替换运行的完整修复方案：\n\n",
+  },
+  {
+    cmd: "/公式",
+    label: "公式与定量机制拆解",
+    desc: "逐项解释公式推导、参数物理/生物学意义",
+    template:
+      "请用清晰的 LaTeX 公式拆解以下原理，并逐项说明各变量的物理/生物学意义与适用边界：\n",
+  },
+];
 
 const MAX_CAPTURE_WIDTH = 1280;
 const TARGET_CAPTURE_BYTES = 220 * 1024;
@@ -442,12 +495,15 @@ function captureFrame(video: HTMLVideoElement): PromptImage | null {
 export interface ExternalDraft {
   id: number;
   text: string;
+  append?: boolean;
 }
 
 interface ComposerProps {
   snapshot: Snapshot | null;
   connection: ConnectionState;
   externalDraft: ExternalDraft | null;
+  activeNotebook: Notebook | null;
+  onToggleNotebookDrawer: () => void;
   onSend: (text: string, images?: PromptImage[], behavior?: "steer" | "followUp") => boolean;
   onAbort: () => void;
   onNotice: (text: string, level?: "info" | "warn" | "error") => void;
@@ -459,6 +515,8 @@ function ComposerImpl({
   snapshot,
   connection,
   externalDraft,
+  activeNotebook,
+  onToggleNotebookDrawer,
   onSend,
   onAbort,
   onNotice,
@@ -466,6 +524,7 @@ function ComposerImpl({
   onSetThinkingLevel,
 }: ComposerProps) {
   const [text, setText] = useState(loadDraft);
+  const [slashIdx, setSlashIdx] = useState(0);
   const [behavior, setBehavior] = useState<"steer" | "followUp">("followUp");
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [startingShare, setStartingShare] = useState(false);
@@ -496,18 +555,37 @@ function ComposerImpl({
     if (!streaming) areaRef.current?.focus();
   }, [streaming]);
 
-  // 点击欢迎页快捷卡片时填入输入框并聚焦。
+  // 点击欢迎页快捷卡片或划词引用时填入输入框并聚焦。
   useEffect(() => {
     if (!externalDraft) return;
-    setText(externalDraft.text);
+    setText((prev) => {
+      if (externalDraft.append && prev.trim()) {
+        return `${externalDraft.text}${prev}`;
+      }
+      return externalDraft.text;
+    });
     const el = areaRef.current;
     if (el) {
       el.focus();
       requestAnimationFrame(() => {
-        el.selectionStart = el.selectionEnd = externalDraft.text.length;
+        el.selectionStart = el.selectionEnd = el.value.length;
       });
     }
   }, [externalDraft]);
+
+  const slashMatches = useMemo(() => {
+    if (!text.startsWith("/") || text.includes("\n") || text.includes(" ")) return [];
+    const q = text.toLowerCase();
+    return SLASH_TEMPLATES.filter(
+      (item) =>
+        item.cmd.toLowerCase().startsWith(q) ||
+        item.label.toLowerCase().includes(q.slice(1)),
+    );
+  }, [text]);
+
+  useEffect(() => {
+    setSlashIdx(0);
+  }, [slashMatches.length]);
 
   // 自动暂存草稿到 localStorage。
   useEffect(() => {
@@ -1202,6 +1280,27 @@ function ComposerImpl({
           </div>
         )}
 
+        {slashMatches.length > 0 && (
+          <div className="slash-menu" role="listbox" aria-label="斜杠快捷模板">
+            {slashMatches.map((item, idx) => (
+              <button
+                key={item.cmd}
+                type="button"
+                className={`slash-item ${idx === slashIdx ? "active" : ""}`}
+                onMouseEnter={() => setSlashIdx(idx)}
+                onClick={() => {
+                  setText(item.template);
+                  requestAnimationFrame(() => areaRef.current?.focus());
+                }}
+              >
+                <span className="slash-cmd">{item.cmd}</span>
+                <span className="slash-label">{item.label}</span>
+                <span className="slash-desc">{item.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className={`composer-box ${dragActive ? "composer-box-dragging" : ""}`}>
           <textarea
             ref={areaRef}
@@ -1211,7 +1310,7 @@ function ComposerImpl({
                 ? "连接已断开，正在重连…（可先编辑内容，不会丢失）"
                 : streaming
                   ? "继续输入可排队或插话…（Enter 入队，Shift+Enter 换行）"
-                  : "输入问题、粘贴截图或拖入文献文件…（Enter 发送，Shift+Enter 换行）"
+                  : "输入问题（输入 / 呼出快捷模板）、粘贴截图或拖入文献…"
             }
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -1223,6 +1322,26 @@ function ComposerImpl({
               isComposingRef.current = false;
             }}
             onKeyDown={(e) => {
+              if (slashMatches.length > 0 && !isComposingRef.current) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashIdx((i) => (i + 1) % slashMatches.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                  const chosen = slashMatches[slashIdx] ?? slashMatches[0];
+                  if (chosen) {
+                    e.preventDefault();
+                    setText(chosen.template);
+                    return;
+                  }
+                }
+              }
               if (
                 e.key === "Enter" &&
                 !e.shiftKey &&
@@ -1272,6 +1391,36 @@ function ComposerImpl({
               >
                 <IconMonitor size={15} />
                 <span>{startingShare ? "开启中…" : stream ? "停止共享" : "共享屏幕"}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`composer-tool-btn composer-gem-pill ${activeNotebook ? "active" : ""}`}
+                onClick={onToggleNotebookDrawer}
+                title={
+                  activeNotebook
+                    ? `当前已挂载 Gem「${activeNotebook.name}」，点击打开笔记本工作台 (Ctrl+J)`
+                    : "打开 Gem 笔记本工作台 (Ctrl+J)"
+                }
+              >
+                {activeNotebook ? (
+                  <>
+                    <span
+                      className="composer-gem-dot"
+                      style={{
+                        background:
+                          NOTEBOOK_COLOR_META[activeNotebook.color]?.dot ?? "#d97757",
+                      }}
+                    />
+                    {renderNotebookIcon(activeNotebook.icon, 13)}
+                    <span className="composer-gem-name">{activeNotebook.name}</span>
+                  </>
+                ) : (
+                  <>
+                    <IconBook size={14} />
+                    <span>Gem 笔记本</span>
+                  </>
+                )}
               </button>
 
               {modelOptions.length > 0 && (
@@ -1384,6 +1533,8 @@ function areComposerPropsEqual(prev: ComposerProps, next: ComposerProps): boolea
   if (
     prev.connection !== next.connection ||
     prev.externalDraft !== next.externalDraft ||
+    prev.activeNotebook !== next.activeNotebook ||
+    prev.onToggleNotebookDrawer !== next.onToggleNotebookDrawer ||
     prev.onSend !== next.onSend ||
     prev.onAbort !== next.onAbort ||
     prev.onNotice !== next.onNotice ||

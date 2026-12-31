@@ -20,6 +20,31 @@ export interface SessionSummary {
   created: number;
   modified: number;
   isPrivate?: boolean;
+  notebookId?: string | null;
+}
+
+export type NotebookIcon = "book" | "flask" | "sparkles" | "code" | "layers";
+export type NotebookColor = "terracotta" | "sage" | "amber" | "slate" | "plum";
+
+export interface NotebookSource {
+  id: string;
+  title: string;
+  content: string;
+  enabled: boolean;
+  updatedAt: number;
+}
+
+export interface Notebook {
+  id: string;
+  name: string;
+  icon: NotebookIcon;
+  color: NotebookColor;
+  description: string;
+  instructions: string;
+  sources: NotebookSource[];
+  scratchpad: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface Notice {
@@ -60,6 +85,7 @@ export interface Snapshot {
   sessionName?: string;
   cwd: string;
   isPrivate: boolean;
+  activeNotebookId?: string | null;
   model: ModelInfo | null;
   thinkingLevel: string;
   availableThinkingLevels: string[];

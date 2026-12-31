@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePi, type ClientCommand } from "./usePi";
 import type { AgentMessage, PromptImage } from "./types";
 import { Sidebar } from "./components/Sidebar";
@@ -6,6 +6,9 @@ import { Header } from "./components/Header";
 import { ChatView } from "./components/ChatView";
 import { Composer, type ExternalDraft } from "./components/Composer";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { NotebookDrawer, type SaveNotebookPayload } from "./components/NotebookDrawer";
+import { PiJumpGame } from "./components/PiJumpGame";
+import { CommandPalette } from "./components/CommandPalette";
 import { CompletionToast, type CompletionToastData } from "./components/CompletionToast";
 import { IconAlertCircle, IconInfo, IconX } from "./components/Icons";
 import {
@@ -21,6 +24,7 @@ import {
 } from "./chatFontSize";
 import { pickFallbackModel } from "./modelCatalog";
 import { applyTheme, loadTheme, saveTheme, type ThemeMode } from "./theme";
+import { exportSessionAsMarkdown } from "./exportMarkdown";
 
 const DESKTOP_NOTIFY_KEY = "pi-web-ui:desktop-notify";
 const SOUND_ENABLED_KEY = "pi-web-ui:completion-sound";
@@ -53,9 +57,9 @@ function saveLastModel(model: StoredModel): void {
   }
 }
 
-const WORKING_TITLE = "⏳ 工作中... - pi-web-ui";
-const DONE_TITLE = "✅ 已完成 - pi-web-ui";
-const ERROR_TITLE = "❌ 出错 - pi-web-ui";
+const WORKING_TITLE = "⏳ 工作中... - Pi";
+const DONE_TITLE = "✅ 已完成 - Pi";
+const ERROR_TITLE = "❌ 出错 - Pi";
 
 function loadDesktopNotifyEnabled(): boolean {
   try {
@@ -150,7 +154,7 @@ function showSystemTaskNotification(kind: "success" | "error", body: string): vo
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
     const notification = new Notification(
-      kind === "error" ? "pi-web-ui · 任务出错" : "pi-web-ui · 任务完成",
+      kind === "error" ? "Pi · 任务出错" : "Pi · 任务完成",
       {
         body,
         tag: "pi-web-ui-task-status",
@@ -171,9 +175,22 @@ function showSystemTaskNotification(kind: "success" | "error", body: string): vo
 }
 
 export default function App() {
-  const { snapshot, sessions, memory, notices, connection, send, dismissNotice, pushNotice } =
-    usePi();
+  const {
+    snapshot,
+    sessions,
+    memory,
+    notebooks,
+    activeNotebookId,
+    notices,
+    connection,
+    send,
+    dismissNotice,
+    pushNotice,
+  } = usePi();
   const [showMemory, setShowMemory] = useState(false);
+  const [showNotebookDrawer, setShowNotebookDrawer] = useState(false);
+  const [showJumpGame, setShowJumpGame] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [desktopNotifyEnabled, setDesktopNotifyEnabled] = useState(
     loadDesktopNotifyEnabled,
@@ -194,9 +211,14 @@ export default function App() {
   const desktopNotifyRef = useRef(desktopNotifyEnabled);
   const soundEnabledRef = useRef(soundEnabled);
   const lastModelRef = useRef<StoredModel | null>(loadLastModel());
-  const originalTitleRef = useRef("Pi 网页版");
+  const originalTitleRef = useRef("Pi");
   const titleAlertRef = useRef(false);
   const noticeTimersRef = useRef<Map<string, number>>(new Map());
+
+  const activeNotebook = useMemo(
+    () => notebooks.find((n) => n.id === activeNotebookId) ?? null,
+    [notebooks, activeNotebookId],
+  );
 
   useEffect(() => {
     desktopNotifyRef.current = desktopNotifyEnabled;
@@ -217,7 +239,22 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    originalTitleRef.current = document.title || "Pi 网页版";
+    originalTitleRef.current = document.title || "Pi";
+  }, []);
+
+  // 全局键盘快捷键：Ctrl+K 快捷指令面板、Ctrl+J 打开/收起 Gem 笔记本工作台
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setShowNotebookDrawer((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   const handleSend = useCallback(
@@ -235,6 +272,66 @@ export default function App() {
     draftSeqRef.current += 1;
     setExternalDraft({ id: draftSeqRef.current, text: prompt });
   }, []);
+
+  const handleQuoteSelection = useCallback((selectedText: string) => {
+    const quoted = selectedText
+      .split(/\r?\n/)
+      .map((line) => `> ${line}`)
+      .join("\n");
+    draftSeqRef.current += 1;
+    setExternalDraft({
+      id: draftSeqRef.current,
+      text: `${quoted}\n\n针对上面这段内容，我想进一步请教：`,
+      append: true,
+    });
+  }, []);
+
+  const handleClipText = useCallback(
+    (content: string, target: "scratchpad" | "source") => {
+      send({
+        type: "clipToNotebook",
+        notebookId: activeNotebookId ?? undefined,
+        target,
+        content,
+      });
+    },
+    [activeNotebookId, send],
+  );
+
+  const handleSelectNotebook = useCallback(
+    (notebookId: string | null) => {
+      send({ type: "selectNotebook", notebookId });
+    },
+    [send],
+  );
+
+  const handleSaveNotebook = useCallback(
+    (notebook: SaveNotebookPayload) => {
+      send({ type: "saveNotebook", notebook });
+    },
+    [send],
+  );
+
+  const handleDeleteNotebook = useCallback(
+    (id: string) => {
+      send({ type: "deleteNotebook", id });
+    },
+    [send],
+  );
+
+  const handleToggleNotebookDrawer = useCallback(
+    () => setShowNotebookDrawer((v) => !v),
+    [],
+  );
+
+  const handleExportMarkdown = useCallback(() => {
+    if (!snapshot || snapshot.messages.length === 0) {
+      pushNotice("当前对话还没有可导出的消息。", "warn");
+      return;
+    }
+    exportSessionAsMarkdown(snapshot, activeNotebook?.name);
+    pushNotice("对话已导出为 Markdown 文件。", "info");
+  }, [snapshot, activeNotebook?.name, pushNotice]);
 
   const handleChatFontSizeChange = useCallback((px: number) => {
     setChatFontSize(normalizeChatFontSize(px));
@@ -313,6 +410,9 @@ export default function App() {
   const handleCloseMobileSidebar = useCallback(() => setMobileSidebarOpen(false), []);
   const handleOpenMobileSidebar = useCallback(() => setMobileSidebarOpen(true), []);
   const handleOpenMemory = useCallback(() => setShowMemory(true), []);
+  const handleToggleGame = useCallback(() => setShowJumpGame((v) => !v), []);
+  const handleOpenGame = useCallback(() => setShowJumpGame(true), []);
+  const handleOpenPalette = useCallback(() => setShowPalette(true), []);
 
   useEffect(() => {
     const streaming = snapshot?.isStreaming ?? false;
@@ -487,10 +587,12 @@ export default function App() {
     send({ type: "abort" });
   }, [send]);
 
-  // 新建会话时一步携带当前选用的模型与思考等级，避免创建后再二次切模型。
   const handleNewSession = useCallback(() => {
     const currentModel = snapshot?.model ?? lastModelRef.current;
-    const payload: ClientCommand = { type: "newSession" };
+    const payload: ClientCommand = {
+      type: "newSession",
+      notebookId: activeNotebookId,
+    };
     if (currentModel) {
       payload.model = { provider: currentModel.provider, id: currentModel.id };
     }
@@ -498,7 +600,7 @@ export default function App() {
       payload.thinkingLevel = snapshot.thinkingLevel;
     }
     send(payload);
-  }, [snapshot?.model, snapshot?.thinkingLevel, send]);
+  }, [snapshot?.model, snapshot?.thinkingLevel, activeNotebookId, send]);
 
   const handleOpenSession = useCallback(
     (path: string) => {
@@ -564,7 +666,6 @@ export default function App() {
     [send],
   );
 
-  // 记录最近一次使用的模型；以服务端下发的 models 作为权威可用清单。
   useEffect(() => {
     const model = snapshot?.model;
     const models = snapshot?.models ?? [];
@@ -605,7 +706,6 @@ export default function App() {
     }
   }, [snapshot, send]);
 
-  // 隐私对话已停用：若服务端启动时重新打开了历史遗留的隐私会话，自动切回普通会话。
   const escapedPrivateSessionRef = useRef<string | null>(null);
   useEffect(() => {
     if (!snapshot?.isPrivate) return;
@@ -620,9 +720,11 @@ export default function App() {
       <Sidebar
         snapshot={snapshot}
         sessions={sessions}
+        notebooks={notebooks}
         connection={connection}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={handleCloseMobileSidebar}
+        onOpenPalette={handleOpenPalette}
         onNewSession={handleNewSession}
         onOpenSession={handleOpenSession}
         onDeleteSession={handleDeleteSession}
@@ -636,6 +738,13 @@ export default function App() {
       <main className="main">
         <Header
           snapshot={snapshot}
+          activeNotebook={activeNotebook}
+          notebookOpen={showNotebookDrawer}
+          gameOpen={showJumpGame}
+          onToggleNotebook={handleToggleNotebookDrawer}
+          onOpenGame={handleToggleGame}
+          onOpenPalette={handleOpenPalette}
+          onExportMarkdown={handleExportMarkdown}
           onRename={handleRename}
           onCompact={handleCompact}
           onMemory={handleOpenMemory}
@@ -651,13 +760,21 @@ export default function App() {
         />
         <ChatView
           snapshot={snapshot}
+          notebooks={notebooks}
+          activeNotebookId={activeNotebookId}
+          onSelectNotebook={handleSelectNotebook}
           onPickPrompt={handlePickPrompt}
-          onOpenMemory={handleOpenMemory}
+          onQuoteSelection={handleQuoteSelection}
+          onClipText={handleClipText}
+          onOpenNotebookDrawer={() => setShowNotebookDrawer(true)}
+          onOpenGame={handleOpenGame}
         />
         <Composer
           snapshot={snapshot}
           connection={connection}
           externalDraft={externalDraft}
+          activeNotebook={activeNotebook}
+          onToggleNotebookDrawer={handleToggleNotebookDrawer}
           onSend={handleSend}
           onAbort={handleAbort}
           onNotice={pushNotice}
@@ -665,6 +782,48 @@ export default function App() {
           onSetThinkingLevel={handleSetThinkingLevel}
         />
       </main>
+
+      {showNotebookDrawer && (
+        <NotebookDrawer
+          notebooks={notebooks}
+          activeNotebookId={activeNotebookId}
+          streaming={snapshot?.isStreaming ?? false}
+          onSelectNotebook={handleSelectNotebook}
+          onSaveNotebook={handleSaveNotebook}
+          onDeleteNotebook={handleDeleteNotebook}
+          onNotice={pushNotice}
+          onClose={() => setShowNotebookDrawer(false)}
+        />
+      )}
+
+      {showJumpGame && (
+        <PiJumpGame
+          streaming={snapshot?.isStreaming ?? false}
+          soundEnabled={soundEnabled}
+          onClose={() => setShowJumpGame(false)}
+        />
+      )}
+
+      <CommandPalette
+        open={showPalette}
+        models={snapshot?.models ?? []}
+        currentModel={snapshot?.model ?? null}
+        notebooks={notebooks}
+        activeNotebookId={activeNotebookId}
+        sessions={sessions}
+        theme={theme}
+        onClose={() => setShowPalette(false)}
+        onNewSession={handleNewSession}
+        onOpenSession={handleOpenSession}
+        onSetModel={handleSetModel}
+        onSelectNotebook={handleSelectNotebook}
+        onToggleNotebookDrawer={handleToggleNotebookDrawer}
+        onOpenMemory={handleOpenMemory}
+        onOpenGame={handleOpenGame}
+        onExportMarkdown={handleExportMarkdown}
+        onToggleTheme={handleToggleTheme}
+        onCompact={handleCompact}
+      />
 
       {showMemory && (
         <MemoryPanel
