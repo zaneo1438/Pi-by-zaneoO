@@ -576,7 +576,7 @@ export function PiJumpGame({
 
       // Warm paper canvas background with subtle dot grid
       const isLight = document.documentElement.getAttribute("data-theme") === "light";
-      ctx.fillStyle = isLight ? "#f4f1e8" : "#1b1a1e";
+      ctx.fillStyle = isLight ? "#efe8da" : "#1b1a1e";
       ctx.fillRect(0, 0, w, h);
 
       ctx.fillStyle = isLight ? "rgba(38,34,28,0.06)" : "rgba(255,248,240,0.05)";

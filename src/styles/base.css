@@ -49,47 +49,47 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #faf9f5;
-  --bg-sidebar: #f3f1ea;
-  --bg-elevated: #ffffff;
-  --bg-panel: #f6f4ee;
-  --bg-surface: #efeae0;
-  --bg-hover: #eae6dc;
-  --border: rgba(38, 34, 28, 0.1);
-  --border-soft: rgba(38, 34, 28, 0.06);
-  --border-hover: rgba(38, 34, 28, 0.18);
-  --text: #1f1e1b;
-  --text-dim: #5c584f;
-  --text-faint: #8a8478;
+  --bg: #f3eee3;
+  --bg-sidebar: #eae3d4;
+  --bg-elevated: #faf6ed;
+  --bg-panel: #ece6d8;
+  --bg-surface: #e4dccb;
+  --bg-hover: #dfd7c4;
+  --border: rgba(52, 43, 30, 0.11);
+  --border-soft: rgba(52, 43, 30, 0.065);
+  --border-hover: rgba(52, 43, 30, 0.2);
+  --text: #23201b;
+  --text-dim: #5d574c;
+  --text-faint: #8a8274;
   --accent: #c96442;
   --accent-strong: #b45332;
-  --accent-soft: rgba(201, 100, 66, 0.1);
-  --accent-border: rgba(201, 100, 66, 0.3);
+  --accent-soft: rgba(201, 100, 66, 0.11);
+  --accent-border: rgba(201, 100, 66, 0.32);
   --accent-text: #9f4627;
-  --user-bubble-bg: #efeae0;
-  --user-bubble-border: rgba(38, 34, 28, 0.07);
-  --user-bubble-text: #1f1e1b;
+  --user-bubble-bg: #e6decd;
+  --user-bubble-border: rgba(52, 43, 30, 0.09);
+  --user-bubble-text: #23201b;
   --danger: #c83e3e;
   --danger-text: #a72f2f;
   --warn: #b7791f;
   --warn-text: #975a16;
   --ok: #2f855a;
   --ok-text: #276749;
-  --inline-code-bg: rgba(38, 34, 28, 0.065);
+  --inline-code-bg: rgba(52, 43, 30, 0.075);
   --inline-code-text: #9a4528;
-  --popover-bg: rgba(255, 255, 255, 0.92);
-  --toast-bg: rgba(255, 255, 255, 0.96);
-  --toast-success-bg: rgba(244, 251, 246, 0.97);
+  --popover-bg: rgba(250, 246, 237, 0.95);
+  --toast-bg: rgba(250, 246, 237, 0.97);
+  --toast-success-bg: rgba(240, 247, 239, 0.97);
   --toast-success-text: #22543d;
-  --toast-error-bg: rgba(254, 245, 245, 0.97);
+  --toast-error-bg: rgba(251, 241, 238, 0.97);
   --toast-error-text: #9b2c2c;
-  --toast-warn-bg: rgba(254, 250, 240, 0.97);
+  --toast-warn-bg: rgba(250, 244, 231, 0.97);
   --toast-warn-text: #975a16;
-  --composer-shadow: 0 6px 24px rgba(38, 34, 28, 0.07), 0 1px 2px rgba(38, 34, 28, 0.05);
-  --shadow-lg: 0 18px 46px rgba(38, 34, 28, 0.14);
-  --shadow-md: 0 8px 24px rgba(38, 34, 28, 0.1);
-  --scrollbar-thumb: rgba(38, 34, 28, 0.16);
-  --scrollbar-thumb-hover: rgba(38, 34, 28, 0.28);
+  --composer-shadow: 0 6px 24px rgba(52, 43, 30, 0.08), 0 1px 2px rgba(52, 43, 30, 0.05);
+  --shadow-lg: 0 18px 46px rgba(52, 43, 30, 0.15);
+  --shadow-md: 0 8px 24px rgba(52, 43, 30, 0.11);
+  --scrollbar-thumb: rgba(52, 43, 30, 0.18);
+  --scrollbar-thumb-hover: rgba(52, 43, 30, 0.3);
 }
 
 * {

@@ -9,6 +9,16 @@
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#C96442" />
+    <script>
+      try {
+        var t = localStorage.getItem("pi-web-ui:theme");
+        document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
+      } catch (e) {}
+    </script>
+    <style>
+      html, body { background: #161618; }
+      html[data-theme="light"], html[data-theme="light"] body { background: #f3eee3; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

@@ -133,24 +133,45 @@ async function serveStatic(res: import("node:http").ServerResponse, pathname: st
   if (clean === "" || clean === "/") clean = "index.html";
 
   const filePath = join(DIST, clean);
+  const ext = extname(filePath);
   try {
     const info = await stat(filePath);
     if (info.isFile()) {
       const data = await readFile(filePath);
+      const isHtml = ext === ".html";
+      const isHashedAsset = clean.startsWith("assets/") || clean.startsWith("assets\\");
       res.writeHead(200, {
-        "content-type": MIME[extname(filePath)] ?? "application/octet-stream",
+        "content-type": MIME[ext] ?? "application/octet-stream",
+        "cache-control": isHtml
+          ? "no-cache, no-store, must-revalidate"
+          : isHashedAsset
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
       });
       res.end(data);
       return;
     }
   } catch {
-    /* fall through to SPA fallback */
+    /* fall through */
+  }
+
+  // Never serve index.html for missing static assets (.css, .js, fonts, images).
+  if (ext && ext !== ".html") {
+    res.writeHead(404, {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+    });
+    res.end("Not Found");
+    return;
   }
 
   // SPA fallback
   try {
     const index = await readFile(join(DIST, "index.html"));
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache, no-store, must-revalidate",
+    });
     res.end(index);
   } catch {
     res.writeHead(404, { "content-type": "text/plain" });
