@@ -1,0 +1,318 @@
+/* memory modal */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 17, 15, 0.62);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+  padding: 24px;
+}
+
+.modal {
+  width: 100%;
+  max-width: 860px;
+  max-height: 84vh;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.modal-title {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.modal-sub {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-top: 3px;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.modal-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.memory-list {
+  width: 240px;
+  min-width: 240px;
+  border-right: 1px solid var(--border-soft);
+  background: var(--bg-sidebar);
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.memory-empty {
+  color: var(--text-faint);
+  font-size: 13px;
+  padding: 10px;
+}
+
+.memory-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 9px 10px;
+  cursor: pointer;
+  color: var(--text-dim);
+  margin-bottom: 2px;
+  font-family: inherit;
+  transition: background 0.12s;
+}
+
+.memory-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.memory-item.active {
+  background: var(--bg-surface);
+  color: var(--text);
+}
+
+.memory-item-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.memory-item-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+
+.memory-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px;
+  min-width: 0;
+}
+
+.memory-field {
+  margin-bottom: 12px;
+}
+
+.memory-label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+  margin-bottom: 6px;
+  font-weight: 550;
+}
+
+.memory-name-input {
+  width: 100%;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 13px;
+  font-family: var(--mono);
+}
+
+.memory-content {
+  flex: 1;
+  min-height: 260px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 12px 13px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-family: var(--mono);
+  resize: none;
+  margin-bottom: 12px;
+}
+
+.memory-content:focus,
+.memory-name-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.memory-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.memory-warn {
+  font-size: 12px;
+  color: var(--warn-text);
+}
+
+/* frosted toast stack */
+.toast-stack {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 400;
+  width: min(370px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-card {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 10px 11px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--toast-bg);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  animation: toast-card-in 0.22s ease-out;
+}
+
+.toast-card-success {
+  border-color: rgba(78, 168, 116, 0.36);
+  background: var(--toast-success-bg);
+}
+
+.toast-card-error {
+  border-color: rgba(224, 93, 93, 0.42);
+  background: var(--toast-error-bg);
+}
+
+.toast-card-warn {
+  border-color: rgba(217, 155, 67, 0.4);
+  background: var(--toast-warn-bg);
+}
+
+.toast-card-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.toast-card-success .toast-card-icon {
+  color: var(--ok);
+  background: rgba(78, 168, 116, 0.14);
+}
+
+.toast-card-error .toast-card-icon {
+  color: var(--danger);
+  background: rgba(224, 93, 93, 0.14);
+}
+
+.toast-card-warn .toast-card-icon {
+  color: var(--warn);
+  background: rgba(217, 155, 67, 0.14);
+}
+
+.toast-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toast-card-title {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.toast-card-message {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  word-break: break-word;
+}
+
+.toast-card-success .toast-card-message {
+  color: var(--toast-success-text);
+}
+
+.toast-card-error .toast-card-message {
+  color: var(--toast-error-text);
+}
+
+.toast-card-warn .toast-card-message {
+  color: var(--toast-warn-text);
+}
+
+.toast-card-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.toast-card-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.toast-card-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+@keyframes toast-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
